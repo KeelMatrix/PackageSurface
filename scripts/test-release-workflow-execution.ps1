@@ -493,9 +493,12 @@ exit "$FIXTURE_NATIVE_EXIT"
     $startupEnd = $gateText.IndexOf('Set-Location -LiteralPath $root', [StringComparison]::Ordinal)
     Assert-Case ($startupEnd -gt 0) 'Cannot locate the local gate startup boundary.'
     $startupPath = Join-Path $fixture 'scripts/startup.ps1'
-    Write-Fixture $startupPath ($gateText.Substring(0, $startupEnd) + "`n'STARTUP_COMPLETE'")
+    Write-Fixture $startupPath ($gateText.Insert($startupEnd, "'STARTUP_COMPLETE'`nreturn`n"))
     Write-Fixture (Join-Path $fixture 'build/Invoke-NestedPwsh.ps1') ([IO.File]::ReadAllText((Join-Path $root 'build/Invoke-NestedPwsh.ps1')))
-    Write-Fixture (Join-Path $fixture 'scripts/validate-website-metadata.ps1') 'exit 0'
+    Write-Fixture (Join-Path $fixture 'scripts/validate-website-metadata.ps1') @'
+if ($env:KEELMATRIX_NO_TELEMETRY -cne '1') { throw 'Telemetry must be disabled before the first validator.' }
+exit 0
+'@
     Write-Fixture (Join-Path $fixture 'build/Test-NestedPwshLaunch.ps1') @'
 param([switch] $SelfTest)
 [IO.File]::AppendAllText($env:FIXTURE_LOG, "GUARD self=$SelfTest`n")
@@ -506,7 +509,7 @@ exit 0
 '@
     foreach ($state in @('unset', 'zero', 'nonzero')) {
         foreach ($mode in @('success', 'self-failure', 'self-throw', 'scan-failure', 'scan-throw')) {
-            $result = Invoke-Case ('Invoke-NestedPwsh -NoLogo -NoProfile -File ' + (Quote-Pwsh $startupPath)) @{ FIXTURE_GUARD = $mode } $state
+            $result = Invoke-Case ('Invoke-NestedPwsh -NoLogo -NoProfile -File ' + (Quote-Pwsh $startupPath)) @{ FIXTURE_GUARD = $mode; KEELMATRIX_NO_TELEMETRY = '0' } $state
             if ($mode -eq 'success') {
                 Assert-Case ($result.Exit -eq 0 -and $result.Messages.Contains('STARTUP_COMPLETE') -and $result.Calls.Contains('GUARD self=False')) 'Startup success inherited stale shell state.'
             }

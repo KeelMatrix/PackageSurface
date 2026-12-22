@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  KEELMATRIX_TELEMETRY: 'off'
+  KEELMATRIX_NO_TELEMETRY: '1'
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}

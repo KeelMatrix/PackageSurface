@@ -16,6 +16,8 @@ pwsh -NoProfile -File scripts/run-local-gate.ps1
 
 The gate is self-contained. It validates website classification, restores the shipping solution into a fresh run-owned package cache, then runs the controlled fixture restore, Release build, permanent corpus checks, hostile-input checks, no-code-execution and no-network proofs, package inspection, dependency audit, isolated tool smoke, and telemetry suppression checks. Phase 0 uses its own disposable fixture cache; it cannot delete or redirect the cache used by the shipping build and pack steps. The telemetry check verifies that the CLI makes one argument-free activation call and that [PRIVACY.md](../PRIVACY.md) states the product-specific data boundary; the shared client owns event fields, opt-out, identity, local state, delivery, and retention as documented in its [privacy policy](https://github.com/KeelMatrix/Telemetry/blob/main/PRIVACY.md). Record the exact command, duration, exit code, and result with the validation evidence for each completed candidate.
 
+The local gate sets `KEELMATRIX_NO_TELEMETRY=1` before starting its first child process and restores the caller's setting on exit. The CI and release workflows set the same opt-out for all jobs.
+
 To run the release workflow source-guard regressions without the remaining release-contract cases, use:
 
 ```powershell

@@ -10,6 +10,7 @@ PackageSurface release history.
 
 ### Fixed
 
+- Disables activation telemetry during local validation and in the CI and release workflows using `KEELMATRIX_NO_TELEMETRY=1`.
 - Validates the effective shipping pack metadata and family membership with the active configuration and global properties, rejecting contradictory sentinels, package IDs and source URLs before package creation. Custom nuspec input is unsupported.
 
 ## [0.1.0] - 2026-11-04

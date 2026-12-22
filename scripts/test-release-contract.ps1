@@ -404,6 +404,24 @@ function New-WorkflowRunnerTempRedirectFixture {
     return ($lines -join [Environment]::NewLine)
 }
 
+function Assert-WorkflowTelemetryOptOut([string] $Name, [string] $WorkflowText) {
+    . (Join-Path $PSScriptRoot 'ReleaseWorkflowSourceGuard.ps1')
+    $key = 'KEELMATRIX_NO_TELEMETRY'
+    $lines = $WorkflowText.TrimEnd() -split '[\r\n]+'
+    $workflowEnv = Get-WorkflowScopeEnvironmentEntries -ScopeLines $lines -DirectIndent 0
+    if ($workflowEnv.Keys -cnotcontains $key -or $workflowEnv[$key] -cne '1') {
+        throw "$Name must set $key=1 at workflow scope."
+    }
+    foreach ($job in Get-WorkflowJobs -WorkflowText $WorkflowText) {
+        $jobEnv = Get-WorkflowScopeEnvironmentEntries -ScopeLines $job.Lines -DirectIndent $job.DirectIndent
+        foreach ($scope in @($jobEnv) + @(Get-WorkflowSteps -Job $job | ForEach-Object { $_.EnvironmentValues })) {
+            if ($scope.ContainsKey($key) -and $scope[$key] -cne '1') {
+                throw "$Name job '$($job.Name)' overrides $key."
+            }
+        }
+    }
+}
+
 function Invoke-ReleaseWorkflowScriptSourceGuard {
     param(
         [Parameter(Mandatory)] [object[]] $Workflows,
@@ -2440,6 +2458,8 @@ try {
     if (-not (Test-Path -LiteralPath $releaseWorkflowPath -PathType Leaf)) { throw 'Release workflow is missing.' }
     $ciWorkflow = Get-Content -LiteralPath $ciWorkflowPath -Raw
     $releaseWorkflow = Get-Content -LiteralPath $releaseWorkflowPath -Raw
+    Assert-WorkflowTelemetryOptOut 'CI' $ciWorkflow
+    Assert-WorkflowTelemetryOptOut 'Release' $releaseWorkflow
     # Current downstream artifact consumers use inline checks. Keep the source guard
     # exercised through synthetic jobs while the workflow parser below enforces that
     # the real consumers do not invoke repository scripts after downloading artifacts.
@@ -2649,7 +2669,6 @@ jobs:
         'ubuntu-latest',
         'macos-latest',
         'fail-fast: false',
-        'KEELMATRIX_TELEMETRY: ''off''',
         'permissions:',
         'contents: read',
         'cancel-in-progress: true',
@@ -2667,7 +2686,6 @@ jobs:
         'global-json-file: global.json',
         'timeout-minutes: 45',
         'actions/download-artifact@v4',
-        'KEELMATRIX_TELEMETRY: ''off''',
         './scripts/validate-release.ps1 -Version $version -RequireFinalized -FirstRelease',
         './scripts/run-local-gate.ps1 -ArtifactDirectory artifacts/release -ExpectedVersion $version',
         './scripts/validate-release-artifact-set.ps1 -Version $env:RELEASE_VERSION -ArtifactDirectory artifacts/release',

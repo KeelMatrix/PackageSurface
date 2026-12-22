@@ -7,33 +7,11 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../build/Invoke-NestedPwsh.ps1')
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-Invoke-NestedPwsh -NoLogo -NoProfile -File (Join-Path $root 'scripts/validate-website-metadata.ps1')
-if ($LASTEXITCODE -ne 0) { throw 'Website metadata validation failed.' }
-$cliProject = Join-Path $root 'src/KeelMatrix.PackageSurface.Cli/KeelMatrix.PackageSurface.Cli.csproj'
-if (-not $PSBoundParameters.ContainsKey('ExpectedVersion')) {
-    $projectText = Get-Content -LiteralPath $cliProject -Raw
-    $versionMatch = [regex]::Match($projectText, '<Version>\s*(?<version>[^<]+?)\s*</Version>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
-    if (-not $versionMatch.Success) { throw 'The packable CLI project has no explicit package version.' }
-    $ExpectedVersion = $versionMatch.Groups['version'].Value.Trim()
-}
-if ([string]::IsNullOrWhiteSpace($ExpectedVersion)) { throw 'Expected package version must not be empty.' }
-Invoke-NestedPwsh -NoLogo -NoProfile -File (Join-Path $root 'scripts/validate-release.ps1') -Version $ExpectedVersion
-$releaseContractExitCode = $LASTEXITCODE
-if ($releaseContractExitCode -ne 0) { throw "Release version validation failed with exit code $releaseContractExitCode." }
-$launchGuard = Join-Path $root 'build/Test-NestedPwshLaunch.ps1'
-Invoke-NestedPwsh -NoLogo -NoProfile -File $launchGuard -SelfTest
-if ($LASTEXITCODE -ne 0) { throw 'Nested PowerShell launch guard self-test failed.' }
-Invoke-NestedPwsh -NoLogo -NoProfile -File $launchGuard
-if ($LASTEXITCODE -ne 0) { throw 'Nested PowerShell launch guard failed.' }
-Set-Location -LiteralPath $root
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $previousCi = $env:CI
-$previousTelemetry = $env:KEELMATRIX_TELEMETRY
+$previousTelemetry = $env:KEELMATRIX_NO_TELEMETRY
 $previousNugetPackages = $env:NUGET_PACKAGES
-$artifactRoot = if ([string]::IsNullOrWhiteSpace($ArtifactDirectory)) { Join-Path $root 'artifacts/gate' } else { [IO.Path]::GetFullPath($ArtifactDirectory) }
-New-Item -ItemType Directory -Force -Path $artifactRoot | Out-Null
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('packagesurface-gate-' + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 $solution = Join-Path $root 'KeelMatrix.PackageSurface.sln'
 $cliProject = Join-Path $root 'src/KeelMatrix.PackageSurface.Cli/KeelMatrix.PackageSurface.Cli.csproj'
 $shippingPackages = Join-Path $scratch 'shipping-packages'
@@ -92,6 +70,29 @@ function Ensure-DotnetRootForInstalledTool {
 }
 
 try {
+    $env:KEELMATRIX_NO_TELEMETRY = '1'
+    Invoke-NestedPwsh -NoLogo -NoProfile -File (Join-Path $root 'scripts/validate-website-metadata.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Website metadata validation failed.' }
+    if (-not $PSBoundParameters.ContainsKey('ExpectedVersion')) {
+        $projectText = Get-Content -LiteralPath $cliProject -Raw
+        $versionMatch = [regex]::Match($projectText, '<Version>\s*(?<version>[^<]+?)\s*</Version>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        if (-not $versionMatch.Success) { throw 'The packable CLI project has no explicit package version.' }
+        $ExpectedVersion = $versionMatch.Groups['version'].Value.Trim()
+    }
+    if ([string]::IsNullOrWhiteSpace($ExpectedVersion)) { throw 'Expected package version must not be empty.' }
+    Invoke-NestedPwsh -NoLogo -NoProfile -File (Join-Path $root 'scripts/validate-release.ps1') -Version $ExpectedVersion
+    $releaseContractExitCode = $LASTEXITCODE
+    if ($releaseContractExitCode -ne 0) { throw "Release version validation failed with exit code $releaseContractExitCode." }
+    $launchGuard = Join-Path $root 'build/Test-NestedPwshLaunch.ps1'
+    Invoke-NestedPwsh -NoLogo -NoProfile -File $launchGuard -SelfTest
+    if ($LASTEXITCODE -ne 0) { throw 'Nested PowerShell launch guard self-test failed.' }
+    Invoke-NestedPwsh -NoLogo -NoProfile -File $launchGuard
+    if ($LASTEXITCODE -ne 0) { throw 'Nested PowerShell launch guard failed.' }
+    Set-Location -LiteralPath $root
+    $artifactRoot = if ([string]::IsNullOrWhiteSpace($ArtifactDirectory)) { Join-Path $root 'artifacts/gate' } else { [IO.Path]::GetFullPath($ArtifactDirectory) }
+    New-Item -ItemType Directory -Force -Path $artifactRoot | Out-Null
+    New-Item -ItemType Directory -Force -Path $scratch | Out-Null
+
     $projectVersionOutput = @(& dotnet msbuild $cliProject -getProperty:Version)
     if ($LASTEXITCODE -ne 0) { throw 'Unable to read the shipping package version from the packable project.' }
     $projectVersion = ($projectVersionOutput -join '').Trim()
@@ -103,7 +104,6 @@ try {
     if ($packageVersion -cne $projectVersion) { throw 'The expected shipping package version does not match the packable project.' }
 
     $env:CI = 'true'
-    $env:KEELMATRIX_TELEMETRY = 'off'
     $env:NUGET_PACKAGES = $shippingPackages
     Invoke-GateStep 'shipping restore' {
         & dotnet restore $solution --configfile $nugetConfig --packages $shippingPackages --no-cache --force
@@ -555,6 +555,6 @@ catch {
 finally {
     if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
     if ($null -eq $previousCi) { Remove-Item Env:CI -ErrorAction SilentlyContinue } else { $env:CI = $previousCi }
-    if ($null -eq $previousTelemetry) { Remove-Item Env:KEELMATRIX_TELEMETRY -ErrorAction SilentlyContinue } else { $env:KEELMATRIX_TELEMETRY = $previousTelemetry }
+    if ($null -eq $previousTelemetry) { Remove-Item Env:KEELMATRIX_NO_TELEMETRY -ErrorAction SilentlyContinue } else { $env:KEELMATRIX_NO_TELEMETRY = $previousTelemetry }
     if ($null -eq $previousNugetPackages) { Remove-Item Env:NUGET_PACKAGES -ErrorAction SilentlyContinue } else { $env:NUGET_PACKAGES = $previousNugetPackages }
 }
